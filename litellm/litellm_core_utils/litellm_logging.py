@@ -913,6 +913,14 @@ class Logging(LiteLLMLoggingBaseClass):
             **self.litellm_params,
             **scrub_sensitive_keys_in_metadata(litellm_params),
         }
+        # Callers often pass custom_llm_provider as a separate kwarg (it lands on
+        # model_call_details only). Prometheus deployment_* metrics read
+        # api_provider from litellm_params.custom_llm_provider, so sync it here.
+        custom_llm_provider = additional_params.get("custom_llm_provider") or self.litellm_params.get(
+            "custom_llm_provider"
+        )
+        if custom_llm_provider:
+            self.litellm_params["custom_llm_provider"] = custom_llm_provider
         self.litellm_request_debug = litellm_params.get("litellm_request_debug", False)
         self.logger_fn = litellm_params.get("logger_fn", None)
         if _is_debugging_on() or self.litellm_request_debug:
@@ -1738,6 +1746,7 @@ class Logging(LiteLLMLoggingBaseClass):
         data_residency: str | None = None,
         vertex_location: str | None = None,
         billed_token_rates: "BilledTokenRates | None" = None,
+        bedrock_inline_guardrail_cost: float | None = None,
     ) -> None:
         """
         Helper method to store cost breakdown in the logging object.
@@ -1776,6 +1785,8 @@ class Logging(LiteLLMLoggingBaseClass):
             self.cost_breakdown["cache_creation_cost"] = cache_creation_cost
         if reasoning_cost is not None and reasoning_cost > 0:
             self.cost_breakdown["reasoning_cost"] = reasoning_cost
+        if bedrock_inline_guardrail_cost is not None and bedrock_inline_guardrail_cost > 0:
+            self.cost_breakdown["bedrock_inline_guardrail_cost"] = bedrock_inline_guardrail_cost
 
         # Store additional costs if provided (free-form dict for extensibility)
         if additional_costs and isinstance(additional_costs, dict) and len(additional_costs) > 0:
