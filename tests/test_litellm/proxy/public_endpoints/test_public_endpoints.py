@@ -408,6 +408,7 @@ ADD_MODEL_UNLISTED_PROVIDERS: Final = frozenset(
         "publicai",
         "ragflow",
         "reducto",
+        "reson8",
         "s3_vectors",
         "sagemaker_nova",
         "scaleway",

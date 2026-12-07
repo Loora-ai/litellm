@@ -286,6 +286,13 @@ def get_supported_openai_params(
             )
 
             return FishAudioAudioTranscriptionConfig().get_supported_openai_params(model=model)
+    elif custom_llm_provider == "reson8":
+        if request_type == "transcription":
+            from litellm.llms.reson8.audio_transcription.transformation import (
+                Reson8AudioTranscriptionConfig,
+            )
+
+            return Reson8AudioTranscriptionConfig().get_supported_openai_params(model=model)
     elif custom_llm_provider == "soniox":
         if request_type == "transcription":
             return litellm.SonioxAudioTranscriptionConfig().get_supported_openai_params(model=model)

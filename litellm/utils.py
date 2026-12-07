@@ -8970,6 +8970,12 @@ class ProviderConfigManager:
             )
 
             return FishAudioAudioTranscriptionConfig()
+        elif litellm.LlmProviders.RESON8 == provider:
+            from litellm.llms.reson8.audio_transcription.transformation import (
+                Reson8AudioTranscriptionConfig,
+            )
+
+            return Reson8AudioTranscriptionConfig()
         elif litellm.LlmProviders.XAI == provider:
             from litellm.llms.xai.audio_transcription.transformation import XAIAudioTranscriptionConfig
 
