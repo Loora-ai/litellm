@@ -57,6 +57,18 @@ def test_given_fish_returns_a_transcript_when_transcribing_then_expect_openai_sh
     ]
 
 
+@pytest.mark.parametrize(
+    ("fish_response", "expected_text"),
+    [({"text": ""}, ""), ({}, ""), ({"text": None}, None)],
+    ids=["empty", "missing", "null"],
+)
+@respx.mock
+def test_given_fish_returns_no_transcript_when_transcribing_then_expect_no_text(fish_response, expected_text):
+    respx.post(FISH_ASR_URL).mock(return_value=httpx.Response(200, json=fish_response))
+
+    assert _transcribe(language="en").text == expected_text
+
+
 @respx.mock
 def test_given_a_transcribe_2_pro_model_when_transcribing_then_expect_fish_to_receive_model_header_and_safe_defaults():
     route = respx.post(FISH_ASR_URL).mock(return_value=httpx.Response(200, json={"text": "hello"}))

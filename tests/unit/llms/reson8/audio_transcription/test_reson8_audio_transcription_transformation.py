@@ -87,6 +87,18 @@ def test_given_reson8_returns_a_transcript_when_transcribing_then_expect_openai_
     ]
 
 
+@pytest.mark.parametrize(
+    ("reson8_response", "expected_text"),
+    [({"text": ""}, ""), ({}, ""), ({"text": None}, None)],
+    ids=["empty", "missing", "null"],
+)
+@respx.mock
+def test_given_reson8_returns_no_transcript_when_transcribing_then_expect_no_text(reson8_response, expected_text):
+    respx.post(url__startswith=RESON8_PRERECORDED_URL).mock(return_value=httpx.Response(200, json=reson8_response))
+
+    assert _transcribe(language="en").text == expected_text
+
+
 @respx.mock
 def test_given_a_rumble_2_model_when_transcribing_then_expect_raw_audio_body_and_apikey_auth():
     route = respx.post(url__startswith=RESON8_PRERECORDED_URL).mock(
