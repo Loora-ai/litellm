@@ -8964,6 +8964,12 @@ class ProviderConfigManager:
             )
 
             return ElevenLabsAudioTranscriptionConfig()
+        elif litellm.LlmProviders.FISH_AUDIO == provider:
+            from litellm.llms.fish_audio.audio_transcription.transformation import (
+                FishAudioAudioTranscriptionConfig,
+            )
+
+            return FishAudioAudioTranscriptionConfig()
         elif litellm.LlmProviders.XAI == provider:
             from litellm.llms.xai.audio_transcription.transformation import XAIAudioTranscriptionConfig
 

@@ -388,6 +388,7 @@ ADD_MODEL_UNLISTED_PROVIDERS: Final = frozenset(
         "charity_engine",
         "chutes",
         "darkbloom",
+        "fish_audio",
         "gdc",
         "helicone",
         "inception",

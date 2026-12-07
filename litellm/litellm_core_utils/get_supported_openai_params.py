@@ -279,6 +279,13 @@ def get_supported_openai_params(
             )
 
             return ElevenLabsAudioTranscriptionConfig().get_supported_openai_params(model=model)
+    elif custom_llm_provider == "fish_audio":
+        if request_type == "transcription":
+            from litellm.llms.fish_audio.audio_transcription.transformation import (
+                FishAudioAudioTranscriptionConfig,
+            )
+
+            return FishAudioAudioTranscriptionConfig().get_supported_openai_params(model=model)
     elif custom_llm_provider == "soniox":
         if request_type == "transcription":
             return litellm.SonioxAudioTranscriptionConfig().get_supported_openai_params(model=model)
