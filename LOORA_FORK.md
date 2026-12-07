@@ -100,6 +100,36 @@ Non-streaming only: on streams the trace rides the last chunk's `provider_specif
 - `litellm/main.py` — `transcription()` passes `custom_llm_provider` to the handler
 - Tests: `tests/unit/llms/openai/transcriptions/test_openai_transcriptions_handler.py`
 
+### 6. Fish Audio speech-to-text provider — `fish_audio/transcribe-2-pro`
+
+Native transcription provider, so `/v1/audio/transcriptions` and cost logging work like any other STT model. Fish is not an upstream provider.
+
+- `litellm/llms/fish_audio/` — `audio_transcription/transformation.py` (`FishAudioAudioTranscriptionConfig`), `common_utils.py`
+- `litellm/types/utils.py` — `LlmProviders.FISH_AUDIO`
+- `litellm/utils.py` — `ProviderConfigManager.get_provider_audio_transcription_config`
+- `litellm/litellm_core_utils/get_supported_openai_params.py` — transcription branch
+- `tests/test_litellm/proxy/public_endpoints/test_public_endpoints.py` — `fish_audio` in `ADD_MODEL_UNLISTED_PROVIDERS` (configured in YAML, not the admin UI)
+- Tests: `tests/unit/llms/fish_audio/audio_transcription/test_fish_audio_audio_transcription_transformation.py`
+
+Env: `FISH_AUDIO_API_KEY` (or `api_key` in the model's `litellm_params`).
+
+Fish selects the model from a `model` HTTP header, not the body. A missing or misspelled value is silently billed as the deprecated `transcribe-1`. The adapter sends `diarize=false` and `tag_audio_events=false` so `text` has no `<|speaker:N|>` markers or `[laughter]` cues. Only `language` is a supported OpenAI param: `response_format` or `prompt` raise `UnsupportedParamsError` (no `drop_params` in our proxy).
+
+### 7. Reson8 speech-to-text provider — `reson8/rumble-2`
+
+Native transcription provider, same shape as Fish (section 6). Reson8 is not an upstream provider.
+
+- `litellm/llms/reson8/` — `audio_transcription/transformation.py` (`Reson8AudioTranscriptionConfig`), `common_utils.py`
+- `litellm/types/utils.py` — `LlmProviders.RESON8`
+- `litellm/utils.py` — `ProviderConfigManager.get_provider_audio_transcription_config`
+- `litellm/litellm_core_utils/get_supported_openai_params.py` — transcription branch
+- `tests/test_litellm/proxy/public_endpoints/test_public_endpoints.py` — `reson8` in `ADD_MODEL_UNLISTED_PROVIDERS`
+- Tests: `tests/unit/llms/reson8/audio_transcription/test_reson8_audio_transcription_transformation.py`
+
+Env: `RESON8_API_KEY` (or `api_key` in the model's `litellm_params`).
+
+The body is the raw audio bytes (`application/octet-stream`); model and options go in the query string. Auth is `Authorization: ApiKey <key>`, not `Bearer`. Reson8 returns no duration unless `include_timestamps=true`, so LiteLLM prices by the duration `soundfile` reads from the file: MP3 works, M4A/AAC logs $0 (pinned by a test). Only `language` is a supported OpenAI param.
+
 ## What we do **not** keep
 
 - Generic pass-through YAML extras (`os.environ/` on `target` / `default_query_params`, YAML `custom_llm_provider`, multipart query-merge fix). SpeechAce does not use them.
@@ -115,6 +145,8 @@ Non-streaming only: on streams the trace rides the last chunk's `provider_specif
 3. Copy the Loora-only files from the previous branch (do not replay old commits):
    - litellm/proxy/pass_through_endpoints/speechace_connector.py
    - litellm/types/llms/elevenlabs.py
+   - litellm/llms/fish_audio/ and tests/unit/llms/fish_audio/
+   - litellm/llms/reson8/ and tests/unit/llms/reson8/
    - tests/test_litellm/proxy/pass_through_endpoints/test_speechace_connector.py
    - tests/test_litellm/llms/elevenlabs/test_elevenlabs_text_to_speech_transformation.py
    - tests/test_litellm/integrations/test_prometheus_tts_api_provider.py
@@ -135,6 +167,8 @@ Non-streaming only: on streams the trace rides the last chunk's `provider_specif
    - tests/unit/litellm_core_utils/test_litellm_logging.py::test_update_environment_variables_syncs_custom_llm_provider_into_litellm_params
    - tests/unit/litellm_core_utils/llm_cost_calc/test_guardrail_cost.py
    - tests/unit/llms/openai/transcriptions/test_openai_transcriptions_handler.py
+   - tests/unit/llms/fish_audio/
+   - tests/unit/llms/reson8/
 ```
 
 `v1.104.0` moved a lot of tests from `tests/test_litellm/` to `tests/unit/`. The Loora tests above still live under `tests/test_litellm/` and pytest collects both.
