@@ -4077,6 +4077,7 @@ class LlmProviders(str, Enum):
     ELEVENLABS = "elevenlabs"
     FISH_AUDIO = "fish_audio"
     RESON8 = "reson8"
+    CARTESIA = "cartesia"
     NOVITA = "novita"
     AIOHTTP_OPENAI = "aiohttp_openai"
     LANGFUSE = "langfuse"

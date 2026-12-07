@@ -385,6 +385,7 @@ ADD_MODEL_UNLISTED_PROVIDERS: Final = frozenset(
         "apertis",
         "aws_polly",
         "black_forest_labs",
+        "cartesia",
         "charity_engine",
         "chutes",
         "darkbloom",

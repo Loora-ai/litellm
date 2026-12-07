@@ -130,6 +130,21 @@ Env: `RESON8_API_KEY` (or `api_key` in the model's `litellm_params`).
 
 The body is the raw audio bytes (`application/octet-stream`); model and options go in the query string. Auth is `Authorization: ApiKey <key>`, not `Bearer`. Reson8 returns no duration unless `include_timestamps=true`, so LiteLLM prices by the duration `soundfile` reads from the file: MP3 works, M4A/AAC logs $0 (pinned by a test). Only `language` is a supported OpenAI param.
 
+### 8. Cartesia speech-to-text provider — `cartesia/ink-whisper`
+
+Native transcription provider, same shape as Fish (section 6). Cartesia is not an upstream provider.
+
+- `litellm/llms/cartesia/` — `audio_transcription/transformation.py` (`CartesiaAudioTranscriptionConfig`), `common_utils.py`
+- `litellm/types/utils.py` — `LlmProviders.CARTESIA`
+- `litellm/utils.py` — `ProviderConfigManager.get_provider_audio_transcription_config`
+- `litellm/litellm_core_utils/get_supported_openai_params.py` — transcription branch
+- `tests/test_litellm/proxy/public_endpoints/test_public_endpoints.py` — `cartesia` in `ADD_MODEL_UNLISTED_PROVIDERS`
+- Tests: `tests/unit/llms/cartesia/audio_transcription/test_cartesia_audio_transcription_transformation.py`
+
+Env: `CARTESIA_API_KEY` (or `api_key` in the model's `litellm_params`).
+
+Batch `/stt` only runs `ink-whisper`; `ink-2` is WebSocket-only. Multipart `file` + `model` + `language`, `Authorization: Bearer`, and a required `Cartesia-Version: 2026-08-14` header. Cartesia returns `duration`, so cost works for M4A too. The returned `language` is the one sent (default `en`), not a detected one. Only `language` is a supported OpenAI param.
+
 ## What we do **not** keep
 
 - Generic pass-through YAML extras (`os.environ/` on `target` / `default_query_params`, YAML `custom_llm_provider`, multipart query-merge fix). SpeechAce does not use them.
@@ -147,6 +162,7 @@ The body is the raw audio bytes (`application/octet-stream`); model and options 
    - litellm/types/llms/elevenlabs.py
    - litellm/llms/fish_audio/ and tests/unit/llms/fish_audio/
    - litellm/llms/reson8/ and tests/unit/llms/reson8/
+   - litellm/llms/cartesia/ and tests/unit/llms/cartesia/
    - tests/test_litellm/proxy/pass_through_endpoints/test_speechace_connector.py
    - tests/test_litellm/llms/elevenlabs/test_elevenlabs_text_to_speech_transformation.py
    - tests/test_litellm/integrations/test_prometheus_tts_api_provider.py
@@ -169,6 +185,7 @@ The body is the raw audio bytes (`application/octet-stream`); model and options 
    - tests/unit/llms/openai/transcriptions/test_openai_transcriptions_handler.py
    - tests/unit/llms/fish_audio/
    - tests/unit/llms/reson8/
+   - tests/unit/llms/cartesia/
 ```
 
 `v1.104.0` moved a lot of tests from `tests/test_litellm/` to `tests/unit/`. The Loora tests above still live under `tests/test_litellm/` and pytest collects both.

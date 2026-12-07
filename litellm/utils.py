@@ -8976,6 +8976,12 @@ class ProviderConfigManager:
             )
 
             return Reson8AudioTranscriptionConfig()
+        elif litellm.LlmProviders.CARTESIA == provider:
+            from litellm.llms.cartesia.audio_transcription.transformation import (
+                CartesiaAudioTranscriptionConfig,
+            )
+
+            return CartesiaAudioTranscriptionConfig()
         elif litellm.LlmProviders.XAI == provider:
             from litellm.llms.xai.audio_transcription.transformation import XAIAudioTranscriptionConfig
 
