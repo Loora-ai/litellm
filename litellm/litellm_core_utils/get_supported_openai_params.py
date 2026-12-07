@@ -293,13 +293,6 @@ def get_supported_openai_params(
             )
 
             return Reson8AudioTranscriptionConfig().get_supported_openai_params(model=model)
-    elif custom_llm_provider == "cartesia":
-        if request_type == "transcription":
-            from litellm.llms.cartesia.audio_transcription.transformation import (
-                CartesiaAudioTranscriptionConfig,
-            )
-
-            return CartesiaAudioTranscriptionConfig().get_supported_openai_params(model=model)
     elif custom_llm_provider == "soniox":
         if request_type == "transcription":
             return litellm.SonioxAudioTranscriptionConfig().get_supported_openai_params(model=model)
