@@ -421,6 +421,25 @@ def test_pre_call_stamps_the_provider_handoff_only_when_a_provider_call_is_made(
     assert (logging_obj.model_call_details.get("first_api_call_start_time") is not None) is not no_upstream_call
 
 
+def test_update_environment_variables_syncs_custom_llm_provider_into_litellm_params(
+    logging_obj,
+):
+    """Prometheus deployment_state reads api_provider from litellm_params."""
+    logging_obj.update_environment_variables(
+        model="gpt-4.1-mini-2025-04-14-dev",
+        user=None,
+        optional_params={},
+        litellm_params={"metadata": {"model_info": {"id": "model-123"}}},
+        custom_llm_provider="azure",
+    )
+
+    assert logging_obj.litellm_params["custom_llm_provider"] == "azure"
+    assert logging_obj.model_call_details["litellm_params"]["custom_llm_provider"] == (
+        "azure"
+    )
+    assert logging_obj.model_call_details["custom_llm_provider"] == "azure"
+
+
 def test_pre_call_tolerates_missing_api_base(logging_obj):
     """Presigned batch retrieves (Mistral, Bedrock) build their own URL and pass api_base=None
     to pre_call; masking must not raise or the request's pre-call logging is silently lost."""
@@ -12588,8 +12607,55 @@ def test_record_native_bedrock_guardrail_bills_each_call_its_own_trace_when_call
         recorded = logging_obj.model_call_details["litellm_params"]["metadata"][
             "standard_logging_guardrail_information"
         ]
-        costs.append(guardrail_information_cost(recorded))
+        assert guardrail_information_cost(recorded) == 0.0
+        costs.append(sum(entry["guardrail_cost"] for entry in recorded))
 
     (first_cost, second_cost) = costs
     assert second_cost == pytest.approx(2 * first_cost)
     assert shared_metadata == {"tag": "x"}
+
+
+def test_native_bedrock_guardrail_cost_lands_in_cost_breakdown_without_changing_spend() -> None:
+    import datetime
+
+    from litellm.litellm_core_utils.litellm_logging import Logging, get_standard_logging_object_payload
+
+    model: Final = "bedrock/anthropic.claude-sonnet-4-5-20250929-v1:0"
+    litellm_params: Final = {"metadata": {}}
+    logging_obj: Final = Logging(
+        model=model,
+        messages=[{"role": "user", "content": "hello"}],
+        stream=False,
+        call_type="completion",
+        start_time=datetime.datetime.now(),
+        litellm_call_id="call-bedrock-inline-guardrail",
+        function_id="fn",
+    )
+    logging_obj.model_call_details["litellm_params"] = litellm_params
+    trace: Final = {
+        "guardrail": {"inputAssessment": {"gid": {"invocationMetrics": {"usage": {"contentPolicyUnits": 2}}}}}
+    }
+    logging_obj.record_native_bedrock_guardrail({"trace": trace})
+    (entry,) = litellm_params["metadata"]["standard_logging_guardrail_information"]
+    response: Final = ModelResponse(
+        model=model,
+        choices=[litellm.Choices(message=litellm.Message(role="assistant", content="hi"))],
+        usage=litellm.Usage(prompt_tokens=10, completion_tokens=6, total_tokens=16),
+    )
+
+    payload: Final = get_standard_logging_object_payload(
+        kwargs={"model": model, "custom_llm_provider": "bedrock", "litellm_params": litellm_params, "response_cost": 0.01},
+        init_response_obj=response,
+        start_time=datetime.datetime.now(),
+        end_time=datetime.datetime.now(),
+        logging_obj=logging_obj,
+        status="success",
+    )
+
+    assert entry["guardrail_cost"] > 0
+    assert payload is not None
+    assert payload["response_cost"] == pytest.approx(0.01)
+    cost_breakdown: Final = payload["cost_breakdown"]
+    assert cost_breakdown is not None
+    assert cost_breakdown["bedrock_inline_guardrail_cost"] == pytest.approx(entry["guardrail_cost"])
+    assert "guardrail_cost" not in cost_breakdown

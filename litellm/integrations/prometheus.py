@@ -3711,6 +3711,10 @@ class PrometheusLogger(CustomLogger):
         )
         _new_model: Final = kwargs.get("model")
         _tags: Final = cast(list[str], kwargs.get("tags") or [])
+        _litellm_params: Final = kwargs.get("litellm_params", {}) or {}
+        _standard_logging_object: Final = kwargs.get("standard_logging_object", {}) or {}
+        api_base = _standard_logging_object.get("api_base") or _litellm_params.get("api_base")
+        api_provider = _standard_logging_object.get("custom_llm_provider") or _litellm_params.get("custom_llm_provider")
 
         enum_values: Final = UserAPIKeyLabelValues(
             requested_model=_bounded_requested_model_label(original_model_group, router_originated=True),
@@ -3722,6 +3726,8 @@ class PrometheusLogger(CustomLogger):
             exception_status=str(getattr(original_exception, "status_code", None)),
             exception_class=self._get_exception_class_name(original_exception),
             tags=_tags,
+            api_base=api_base,
+            api_provider=api_provider,
         )
         PrometheusLogger._inc_labeled_counter(
             self,
@@ -3752,6 +3758,10 @@ class PrometheusLogger(CustomLogger):
         standard_metadata: Final[StandardLoggingMetadata] = StandardLoggingPayloadSetup.get_standard_logging_metadata(
             metadata=_metadata
         )
+        _litellm_params: Final = kwargs.get("litellm_params", {}) or {}
+        _standard_logging_object: Final = kwargs.get("standard_logging_object", {}) or {}
+        api_base = _standard_logging_object.get("api_base") or _litellm_params.get("api_base")
+        api_provider = _standard_logging_object.get("custom_llm_provider") or _litellm_params.get("custom_llm_provider")
 
         enum_values: Final = UserAPIKeyLabelValues(
             requested_model=_bounded_requested_model_label(original_model_group, router_originated=True),
@@ -3763,6 +3773,8 @@ class PrometheusLogger(CustomLogger):
             exception_status=str(getattr(original_exception, "status_code", None)),
             exception_class=self._get_exception_class_name(original_exception),
             tags=_tags,
+            api_base=api_base,
+            api_provider=api_provider,
         )
 
         PrometheusLogger._inc_labeled_counter(

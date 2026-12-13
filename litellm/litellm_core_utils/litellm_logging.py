@@ -88,6 +88,7 @@ from litellm.litellm_core_utils.internal_call_metadata import (
 )
 from litellm.litellm_core_utils.llm_cost_calc.guardrail_cost import (
     bedrock_guardrail_trace,
+    cost_breakdown_with_bedrock_inline_guardrail,
     cost_breakdown_with_guardrail,
     guardrail_information_cost,
     is_str_keyed_dict,
@@ -1014,6 +1015,14 @@ class Logging(LiteLLMLoggingBaseClass):
             **self.litellm_params,
             **scrub_sensitive_keys_in_metadata(litellm_params),
         }
+        # Callers often pass custom_llm_provider as a separate kwarg (it lands on
+        # model_call_details only). Prometheus deployment_* metrics read
+        # api_provider from litellm_params.custom_llm_provider, so sync it here.
+        custom_llm_provider = additional_params.get("custom_llm_provider") or self.litellm_params.get(
+            "custom_llm_provider"
+        )
+        if custom_llm_provider:
+            self.litellm_params["custom_llm_provider"] = custom_llm_provider
         self.litellm_request_debug = litellm_params.get("litellm_request_debug", False)
         self.logger_fn = litellm_params.get("logger_fn", None)
         if is_debugging_on() or self.litellm_request_debug:
@@ -7112,7 +7121,10 @@ def get_standard_logging_object_payload(
         ):
             model_name = response_model_name
 
-        request_cost_breakdown: Final = cost_breakdown_with_guardrail(logging_obj.cost_breakdown, guardrail_cost)
+        request_cost_breakdown: Final = cost_breakdown_with_bedrock_inline_guardrail(
+            cost_breakdown_with_guardrail(logging_obj.cost_breakdown, guardrail_cost),
+            metadata.get("standard_logging_guardrail_information"),
+        )
         captured_baseline: Final = logging_obj.baseline_observation
         autorouter_savings: Final = (
             None

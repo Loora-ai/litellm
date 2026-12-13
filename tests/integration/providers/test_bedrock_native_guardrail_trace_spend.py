@@ -272,6 +272,7 @@ def rig(session_gateway: Gateway, tmp_path_factory: pytest.TempPathFactory) -> I
 class SpendRow:
     spend: float
     guardrail_information: tuple[dict[str, JsonValue], ...]
+    cost_breakdown: dict[str, JsonValue]
 
 
 def _spend_row(proxy: Gateway, key: str) -> SpendRow:
@@ -285,16 +286,19 @@ def _spend_row(proxy: Gateway, key: str) -> SpendRow:
     return SpendRow(
         spend=float(str(row["spend"])),
         guardrail_information=tuple(_JSON_OBJECT.validate_python(entry) for entry in entries if entry is not None),
+        cost_breakdown=_JSON_OBJECT.validate_python(metadata.get("cost_breakdown") or {}),
     )
 
 
-def _assert_billed_as_guardrail_cost(row: SpendRow) -> None:
-    assert row.spend == pytest.approx(_llm_cost() + _guardrail_cost())
+def _assert_reported_as_guardrail_cost(row: SpendRow) -> None:
+    assert row.spend == pytest.approx(_llm_cost())
     (entry,) = row.guardrail_information
     assert entry["guardrail_provider"] == "bedrock"
     assert entry["guardrail_name"] == _GUARDRAIL_ID
     assert entry["guardrail_usage"] == _SUMMED_USAGE
     assert isinstance(entry["guardrail_cost"], float) and entry["guardrail_cost"] == pytest.approx(_guardrail_cost())
+    assert entry["guardrail_cost_in_spend"] is False
+    assert row.cost_breakdown["bedrock_inline_guardrail_cost"] == pytest.approx(_guardrail_cost())
 
 
 def _chat_body(model: str, stream: bool) -> dict[str, JsonValue]:
@@ -315,8 +319,8 @@ def test_non_streaming_response_prices_the_trace_into_the_cost_header_and_the_sp
     body: Final = _chat_body(model, False) if endpoint == "/v1/chat/completions" else _responses_body(model, False)
     response: Final = rig.proxy.request("POST", endpoint, body, key=key)
     assert response.is_success, response.text[:400]
-    assert float(response.headers["x-litellm-response-cost"]) == pytest.approx(_llm_cost() + _guardrail_cost())
-    _assert_billed_as_guardrail_cost(_spend_row(rig.proxy, key))
+    assert float(response.headers["x-litellm-response-cost"]) == pytest.approx(_llm_cost())
+    _assert_reported_as_guardrail_cost(_spend_row(rig.proxy, key))
 
 
 @pytest.mark.parametrize("api", ["converse", "invoke"])
@@ -332,7 +336,7 @@ def test_streamed_response_prices_the_trace_of_the_final_event_into_the_spend_ro
     ) as response:
         frames: Final = tuple(line for line in response.iter_lines() if line.startswith("data:"))
     assert response.is_success and frames
-    _assert_billed_as_guardrail_cost(_spend_row(rig.proxy, key))
+    _assert_reported_as_guardrail_cost(_spend_row(rig.proxy, key))
 
 
 @pytest.mark.parametrize("action", _ACTIONS)
@@ -359,7 +363,7 @@ def test_passthrough_action_prices_the_trace_into_the_spend_row(
         list(
             getattr(runtime, "invoke_model_with_response_stream")(modelId=rig.converse_model, body=invoke_body)["body"]
         )
-    _assert_billed_as_guardrail_cost(_spend_row(rig.proxy, key))
+    _assert_reported_as_guardrail_cost(_spend_row(rig.proxy, key))
 
 
 def test_disabled_trace_bills_only_the_tokens(rig: Rig) -> None:
@@ -387,7 +391,7 @@ def test_messages_non_streaming_response_applies_the_guardrail_and_prices_its_tr
     response: Final = rig.proxy.request("POST", "/v1/messages", _messages_body(rig.invoke_model, False), key=key)
     assert response.is_success, response.text[:400]
     assert "amazon-bedrock-trace" in response.json()
-    _assert_billed_as_guardrail_cost(_spend_row(rig.proxy, key))
+    _assert_reported_as_guardrail_cost(_spend_row(rig.proxy, key))
 
 
 def test_messages_streamed_response_prices_the_trace_of_the_message_stop_event(rig: Rig) -> None:
@@ -401,7 +405,7 @@ def test_messages_streamed_response_prices_the_trace_of_the_message_stop_event(r
     ) as response:
         body: Final = b"".join(response.iter_bytes())
     assert response.is_success and b"message_stop" in body, body[:400]
-    _assert_billed_as_guardrail_cost(_spend_row(rig.proxy, key))
+    _assert_reported_as_guardrail_cost(_spend_row(rig.proxy, key))
 
 
 def test_passthrough_streamed_tool_call_prices_the_trace_of_the_final_event(
@@ -420,4 +424,4 @@ def test_passthrough_streamed_tool_call_prices_the_trace_of_the_final_event(
         )["stream"]
     )
     assert any("contentBlockStart" in event for event in events)
-    _assert_billed_as_guardrail_cost(_spend_row(rig.proxy, key))
+    _assert_reported_as_guardrail_cost(_spend_row(rig.proxy, key))

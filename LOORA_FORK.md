@@ -1,0 +1,167 @@
+# Loora LiteLLM fork — drop this into chat on the next upgrade
+
+This file is the handoff for the next LiteLLM bump. Attach it instead of re-researching the fork.
+
+## Current branch
+
+- Branch: `1-108-8` (same convention as `1-104-2`, `1-104-0`, `1-98-0`, `1-87-4`)
+- Upstream tag: `v1.108.8` (`BerriAI/litellm`, `lts/1.108.x` line)
+- Fork remote: `origin` = `Loora-ai/litellm`
+
+Previous production branch: `1-104-2` on `v1.104.2`.
+
+`v1.104.x` is a stable backport line, **not** an ancestor of `v1.108.8` (merge base is ~65 commits behind `v1.104.2`, ~1.9k behind `v1.108.8`). `1-108-8` was still built with `git diff v1.104.2 origin/1-104-2 -- . ':!poetry.lock' | git apply --3way` on `v1.108.8`: six files conflicted, all trivial except the Bedrock guardrail cost (section 4), which upstream replaced.
+
+Do not carry `poetry.lock`. `1-104-2` committed one by accident; upstream and the Docker build use `uv.lock`.
+
+## What we keep (Loora-only)
+
+Do **not** cherry-pick the old `"changes"` commits. Re-apply these features on the new tag. Upstream rewrites the touched files between minor releases, so a patch from `1-104-0` will not apply cleanly onto a later minor tag.
+
+Patch bumps within a minor are the exception: `1-104-2` was built with `git diff v1.104.0 origin/1-104-0 | git apply --3way` on `v1.104.2`. It applied cleanly (upstream only added the decisions API next to our edits). Still walk the checklist below after applying.
+
+### 1. SpeechAce — `POST /v1/speechace/score`
+
+Dedicated connector. Not a generic pass-through YAML route.
+
+- `litellm/proxy/pass_through_endpoints/speechace_connector.py` (new file; copy it forward)
+- `litellm/proxy/_types.py` — `speechace_routes = ["/v1/speechace/score"]` included in `LiteLLMRoutes.llm_api_routes`
+- `litellm/proxy/proxy_server.py` — import `speechace_connector_router` and `app.include_router(speechace_connector_router)` next to the generic pass-through router
+- Tests: `tests/test_litellm/proxy/pass_through_endpoints/test_speechace_connector.py`
+
+Env:
+
+- `SPEECHACE_TARGET_URL`
+- `SPEECHACE_API_KEY`
+- `SPEECHACE_USER_ID`
+
+Auth must **not** read the multipart body (audio is streamed upstream). Logging/metrics run after the response. `custom_llm_provider="speechace"` is set on `litellm_params` for Prometheus. `x-litellm-metadata` is merged in the connector (not via generic pass-through).
+
+**Upgrade risk:** this file calls proxy auth internals (`user_api_key_auth_builder`, `run_centralized_common_checks`, `_ensure_parent_otel_span_on_request_state`) and `HttpPassThroughEndpointHelpers.init_kwargs_for_pass_through_endpoint` / `get_merged_query_parameters` / `get_response_headers`. Re-check signatures before copying the file. `v1.108.x` made the first three public and kept the old `_`-prefixed names only as aliases; `1-108-8` switched to the public names (connector and the test's `patch` targets).
+
+### 2. ElevenLabs TTS — `with_timestamps` + `voice_settings`
+
+Upstream TTS is still binary-only. We add `/with-timestamps` (JSON `audio_base64` + alignment) and merge `voice_settings` from params, kwargs, and `extra_body`. OpenAI `speed` is folded into `voice_settings.speed`.
+
+- `litellm/llms/elevenlabs/text_to_speech/transformation.py`
+  - `ELEVENLABS_WITH_TIMESTAMPS_KEY = "__elevenlabs_with_timestamps__"`
+  - `get_complete_url` appends `/with-timestamps` when that key is set
+  - `transform_text_to_speech_response` returns the JSON body when `content-type` contains `application/json`, otherwise binary audio
+- `litellm/llms/base_llm/text_to_speech/transformation.py` — response may be `dict`
+- `litellm/llms/custom_httpx/llm_http_handler.py` — TTS handler return type includes `dict`. **Do not** call `set_provider_response_headers_in_hidden_params` on a dict. `v1.104.0` added that call; a dict has no `_hidden_params` and it raises. Guard with `if not isinstance(speech_response, dict)`.
+- `litellm/main.py` — `speech()` return type allows `dict`; copy the timestamps key from kwargs into `litellm_params` before the HTTP call
+- `litellm/proxy/proxy_server.py` — `/v1/audio/speech` returns `ORJSONResponse` when the result is a dict (before `StreamingResponse`)
+- `litellm/types/llms/elevenlabs.py` (new file; copy it forward)
+- Tests: `tests/test_litellm/llms/elevenlabs/test_elevenlabs_text_to_speech_transformation.py`
+
+### 3. Prometheus
+
+Two layers. Both are required.
+
+**A. Provider sync (empty `api_provider` without this)**
+
+TTS/`speech()`, transcription, and SpeechAce pass `custom_llm_provider` as a kwarg. Deployment metrics read `litellm_params["custom_llm_provider"]`.
+
+- `litellm/litellm_core_utils/litellm_logging.py` — `update_environment_variables` copies `additional_params["custom_llm_provider"]` into `self.litellm_params` **before** `model_call_details.update`
+- `litellm/main.py` — put `custom_llm_provider` **inside** the `litellm_params` dict for `speech()` and `transcription()` (after `**kwargs`, so it wins)
+- Tests: `test_update_environment_variables_syncs_custom_llm_provider_into_litellm_params` in `tests/unit/litellm_core_utils/test_litellm_logging.py`, and `tests/test_litellm/integrations/test_prometheus_tts_api_provider.py`
+
+**B. Extra labels (`api_base` on request metrics)**
+
+Defined in `litellm/types/integrations/prometheus.py` (`PrometheusMetricLabels`). The success-event path already fills `api_base` / `api_provider` on `UserAPIKeyLabelValues`, so adding the label name is enough for request/spend/token/latency/proxy/cache/batch metrics.
+
+Fallback metrics do **not** fill those fields upstream. `log_success_fallback_event` and `log_failure_fallback_event` in `litellm/integrations/prometheus.py` must read `api_base` and `custom_llm_provider` from `standard_logging_object` or `litellm_params` and pass them into `UserAPIKeyLabelValues`.
+
+`v1.104.0` already has `api_base` **and** `api_provider` on deployment metrics (`litellm_deployment_state`, `litellm_deployment_total_requests`, `litellm_deployment_success_responses`, `litellm_deployment_failure_responses`, `litellm_deployment_cooled_down`, `litellm_deployment_latency_per_output_token`, TPM/RPM limits, overhead). It also already has them on `litellm_remaining_requests_metric` / `litellm_remaining_tokens_metric`.
+
+On `v1.104.0` we still added:
+
+- `api_base` on request, spend, token, latency, queue time, proxy, cache, and managed-batch metrics that did not have it
+- `team` / `team_alias` on `litellm_remaining_requests_metric` and `litellm_remaining_tokens_metric` (those gauges already receive team from the success-event enum)
+- `api_provider` + `api_base` on `litellm_deployment_successful_fallbacks` (failed fallbacks alias that list)
+
+**Do not append a label a metric already has.** prometheus-client 0.20 accepts duplicate `labelnames` at Gauge construction, then `.labels(**kwargs)` raises `ValueError: Incorrect label names` (kwargs are unique keys). That broke `set_llm_deployment_success_metrics` in production on `1.98.0`.
+
+**Do not drop upstream labels while porting.** `v1.104.0` added `model_group` on several deployment metrics. Keep those. Only add labels that are still missing.
+
+Adding labels creates new Prometheus series. Old series without `api_base` stop updating. Grafana that filters by `api_base` needs this.
+
+### 4. Bedrock inline guardrail cost — upstream now, kept report-only
+
+Our Haiku deployments pass `guardrailConfig` (with `trace: enabled_full`) straight to the Bedrock call instead of using a proxy guardrail hook. AWS bills that guardrail separately (~$1.1k/week).
+
+Up to `1-104-2` we priced it ourselves (`bedrock_inline_guardrail_cost`, stored in `cost_breakdown`). `v1.108.x` ships this natively ([BerriAI/litellm#48278](https://github.com/BerriAI/litellm/pull/48278)): `Logging.record_native_bedrock_guardrail` → `native_bedrock_guardrail_information` records a `standard_logging_guardrail_information` entry for Converse, Invoke, streaming, and pass-through, and skips cache hits. Our implementation is **removed**. Keeping both would double count.
+
+Upstream adds that entry **into spend** (SpendLogs `spend`, budgets, Prometheus spend, `x-litellm-response-cost`). We keep it **report-only**, and keep writing the old `cost_breakdown` key so downstream doesn't change:
+
+- `litellm/litellm_core_utils/llm_cost_calc/guardrail_cost.py`
+  - `native_bedrock_guardrail_information` returns `"guardrail_cost_in_spend": False` (same flag Azure Prompt Shield uses). `guardrail_cost` / `guardrail_usage` stay on the entry. True per-call cost = `spend + guardrail_cost`
+  - `cost_breakdown_with_bedrock_inline_guardrail` sums report-only `bedrock` entries into `cost_breakdown["bedrock_inline_guardrail_cost"]` (never into `total_cost`)
+- `litellm/litellm_core_utils/litellm_logging.py` — `get_standard_logging_object_payload` wraps upstream's `cost_breakdown_with_guardrail(...)` call with it
+- `litellm/types/utils.py` — `CostBreakdown.bedrock_inline_guardrail_cost`
+- Tests: `test_native_trace_sums_every_assessment_and_prices_it_like_the_proxy_guardrail`, `test_bedrock_inline_guardrail_cost_*` (`tests/unit/litellm_core_utils/llm_cost_calc/test_guardrail_cost.py`), `test_native_bedrock_guardrail_cost_lands_in_cost_breakdown_without_changing_spend` (`tests/unit/litellm_core_utils/test_litellm_logging.py`), `tests/integration/providers/test_bedrock_native_guardrail_trace_spend.py`
+
+Why the key matters: `loora-litellm-spend-logs-cdc` (`SpendLogsCdcJob.kt`) reads `$.cost_breakdown.bedrock_inline_guardrail_cost` as `bedrock_guardrail_cost`, and loora-datalake dbt (`stg_litellm_spend_logs`, `fct_litellm_spend_hourly.guardrail_spend`) builds on it. The same number is also at `metadata.guardrail_information[].guardrail_cost` (`guardrail_provider = "bedrock"`) if you ever want to drop the shim and move CDC to upstream's field.
+
+To bill it into spend instead: delete the `guardrail_cost_in_spend` line (the shim then writes nothing, so CDC must move to `guardrail_cost` / `guardrail_information`) and revert the test edits.
+
+### 5. Transcription provider for OpenAI-compatible STT
+
+`OpenAIAudioTranscription` hardcoded `custom_llm_provider="openai"` in `_hidden_params`, so OpenAI-compatible providers (e.g. groq) were priced as OpenAI and often logged at $0.
+
+- `litellm/llms/openai/transcriptions/handler.py` — `audio_transcriptions` / `async_audio_transcriptions` take `custom_llm_provider` (default `"openai"`) and put it in `hidden_params`
+- `litellm/main.py` — `transcription()` passes `custom_llm_provider` to the handler
+- Tests: `tests/unit/llms/openai/transcriptions/test_openai_transcriptions_handler.py`
+
+## What we do **not** keep
+
+- Generic pass-through YAML extras (`os.environ/` on `target` / `default_query_params`, YAML `custom_llm_provider`, multipart query-merge fix). SpeechAce does not use them.
+- Blind cherry-pick of `1-87-4-speechace` or `1-98-0` onto a new tag. `pass_through_endpoints.py`, TTS, and `all_litellm_params` have been rewritten.
+- The `client_side_timeout` entry that `1-98-0` added to the old `all_litellm_params` tuple. `v1.104.0` already strips that marker before the provider call (`OWNED_KWARG_NAMES`). Re-check on the next tag; do not add it again if upstream owns it.
+
+## How to bump next time
+
+```text
+1. git fetch upstream tag v1.XX.Y --no-tags
+   (a full `git fetch upstream --tags` is slow on this repo)
+2. git checkout -b 1-XX-Y v1.XX.Y
+3. Copy the Loora-only files from the previous branch (do not replay old commits):
+   - litellm/proxy/pass_through_endpoints/speechace_connector.py
+   - litellm/types/llms/elevenlabs.py
+   - tests/test_litellm/proxy/pass_through_endpoints/test_speechace_connector.py
+   - tests/test_litellm/llms/elevenlabs/test_elevenlabs_text_to_speech_transformation.py
+   - tests/test_litellm/integrations/test_prometheus_tts_api_provider.py
+4. Re-apply the edits in sections 1–3 and 5, and the one-line report-only
+   flag from section 4, against the new code. Diff
+   PrometheusMetricLabels vs the new tag first. Only add labels we still
+   need. Never duplicate api_base / api_provider. Never remove a label
+   upstream added.
+5. If text_to_speech_handler calls set_provider_response_headers_in_hidden_params,
+   skip that call when the response is a dict.
+6. Re-check SpeechAce private helper signatures.
+7. Run:
+   - tests/test_litellm/proxy/pass_through_endpoints/test_speechace_connector.py
+   - tests/test_litellm/llms/elevenlabs/test_elevenlabs_text_to_speech_transformation.py
+   - tests/test_litellm/integrations/test_prometheus_tts_api_provider.py
+   - tests/unit/integrations/test_prometheus_labels.py
+     (test_prometheus_metric_label_lists_have_no_duplicates,
+      test_set_deployment_healthy_accepts_standard_labels)
+   - tests/unit/litellm_core_utils/test_litellm_logging.py::test_update_environment_variables_syncs_custom_llm_provider_into_litellm_params
+   - tests/unit/litellm_core_utils/llm_cost_calc/test_guardrail_cost.py
+   - tests/unit/llms/openai/transcriptions/test_openai_transcriptions_handler.py
+   Then the upstream suites around our edits:
+   - tests/unit/integrations/ -k prometheus
+   - tests/unit/llms/elevenlabs, tests/unit/proxy/proxy_server/test_routes_audio.py,
+     tests/unit/proxy/test_audio_speech_prometheus_hooks.py
+   - tests/unit/litellm_core_utils/test_litellm_logging.py
+```
+
+Env: `uv sync --frozen --group proxy-dev --extra proxy`. Without `prisma generate`, `test_prometheus_user_team_metrics.py::...test_initialize_counts_total_and_active_users` fails locally on `cannot import name 'Json' from 'prisma'`; that is environmental.
+
+`v1.104.0` moved a lot of tests from `tests/test_litellm/` to `tests/unit/`. The Loora tests above still live under `tests/test_litellm/` and pytest collects both.
+
+## Deploy config (outside this repo)
+
+- `loora-k8s-deployments` — SpeechAce env + ElevenLabs model list. Point the image at the new fork tag after this branch is built.
+- Prometheus: `custom_prometheus_metadata_labels: [metadata.service, metadata.module, metadata.prompt]`
+- Alerts: `loora-k8s-deployments/.../alertmanager-rules/rules/litellm-alerts.yaml`
