@@ -241,6 +241,8 @@ def native_bedrock_guardrail_information(
         "guardrail_status": status,
         "guardrail_usage": usage,
         "guardrail_cost": guardrail_cost_total(cost_by_unit),
+        # Loora: report-only; true per-call cost is spend + this guardrail_cost
+        "guardrail_cost_in_spend": False,
         **priced,
     }
 
@@ -323,4 +325,29 @@ def cost_breakdown_with_guardrail(cost_breakdown: CostBreakdown | None, guardrai
         "guardrail_cost": guardrail_cost,
         "total_cost": existing.get("total_cost", 0.0) + guardrail_cost,
     }
+    return merged
+
+
+def _report_only_bedrock_entry_cost(raw: object) -> float:
+    entry: Final = object_mapping(raw)
+    if (
+        entry is None
+        or entry.get("guardrail_provider") != "bedrock"
+        or entry.get("guardrail_cost_in_spend") is not False
+    ):
+        return 0.0
+    cost: Final = entry.get("guardrail_cost")
+    return cost if isinstance(cost, float) and math.isfinite(cost) and cost > 0.0 else 0.0
+
+
+def cost_breakdown_with_bedrock_inline_guardrail(
+    cost_breakdown: CostBreakdown | None, guardrail_information: object
+) -> CostBreakdown | None:
+    """Loora: surface the report-only native Bedrock guardrail cost as ``bedrock_inline_guardrail_cost``, the key the
+    spend-logs CDC reads; ``total_cost`` is left alone."""
+    reported: Final = sum(map(_report_only_bedrock_entry_cost, guardrail_entries(guardrail_information)))
+    if reported <= 0.0:
+        return cost_breakdown
+    existing: Final[CostBreakdown] = cost_breakdown if cost_breakdown is not None else CostBreakdown()
+    merged: Final[CostBreakdown] = {**existing, "bedrock_inline_guardrail_cost": reported}
     return merged

@@ -10,6 +10,7 @@ from litellm.litellm_core_utils.llm_cost_calc.guardrail_cost import (
     bedrock_guardrail_cost,
     bedrock_guardrail_cost_by_unit,
     billed_guardrail_cost_by_unit,
+    cost_breakdown_with_bedrock_inline_guardrail,
     cost_breakdown_with_guardrail,
     guardrail_cost_total,
     guardrail_information_cost,
@@ -308,7 +309,9 @@ def test_native_trace_sums_every_assessment_and_prices_it_like_the_proxy_guardra
     assert entry["guardrail_name"] == "gid"
     assert entry["guardrail_provider"] == "bedrock"
     assert entry["guardrail_status"] == "success"
-    assert guardrail_cost.guardrail_information_cost([entry]) == pytest.approx(entry["guardrail_cost"])
+    assert entry["guardrail_cost_in_spend"] is False
+    assert guardrail_cost.guardrail_information_cost([entry]) == 0.0
+    assert guardrail_cost.billed_guardrail_cost_by_unit(entry) is None
 
 
 def test_native_trace_marks_a_blocked_assessment_intervened_and_prefers_the_configured_identifier(monkeypatch) -> None:
@@ -349,3 +352,25 @@ def test_native_trace_entry_redacts_the_pii_matches_before_they_reach_spend_logs
     assert entry["guardrail_status"] == "guardrail_intervened"
     assert "123-45-6789" not in json.dumps(entry["guardrail_response"])
     assert entry["guardrail_usage"]["sensitiveInformationPolicyUnits"] == 2
+
+
+def test_bedrock_inline_guardrail_cost_sums_only_report_only_bedrock_entries() -> None:
+    entries: Final = [
+        {"guardrail_provider": "bedrock", "guardrail_cost": 0.002, "guardrail_cost_in_spend": False},
+        {"guardrail_provider": "bedrock", "guardrail_cost": 0.003, "guardrail_cost_in_spend": False},
+        {"guardrail_provider": "bedrock", "guardrail_cost": 0.5},
+        {"guardrail_provider": "azure", "guardrail_cost": 0.5, "guardrail_cost_in_spend": False},
+        {"guardrail_provider": "bedrock", "guardrail_cost": "bad", "guardrail_cost_in_spend": False},
+        "not-an-entry",
+    ]
+
+    merged: Final = cost_breakdown_with_bedrock_inline_guardrail({"total_cost": 0.01}, entries)
+
+    assert merged == {"total_cost": 0.01, "bedrock_inline_guardrail_cost": pytest.approx(0.005)}
+
+
+def test_bedrock_inline_guardrail_cost_leaves_the_breakdown_alone_without_a_report_only_entry() -> None:
+    breakdown: Final = {"total_cost": 0.01}
+
+    assert cost_breakdown_with_bedrock_inline_guardrail(breakdown, None) is breakdown
+    assert cost_breakdown_with_bedrock_inline_guardrail(None, []) is None
