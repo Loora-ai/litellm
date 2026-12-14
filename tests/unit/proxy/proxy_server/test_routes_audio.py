@@ -177,6 +177,36 @@ def test_audio_speech_happy_path(client, auth_as, patched_speech, path):
     }
 
 
+@pytest.mark.usefixtures("patched_speech")
+def test_audio_speech_returns_json_for_elevenlabs_with_timestamps(
+    client: TestClient, auth_as: Callable[[], AbstractContextManager[None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    timestamped: Final = {
+        "audio_base64": "AAEC",
+        "alignment": {
+            "characters": ["H", "i"],
+            "character_start_times_seconds": [0.0, 0.1],
+            "character_end_times_seconds": [0.1, 0.2],
+        },
+    }
+
+    async def _llm_call() -> dict[str, object]:
+        return timestamped
+
+    async def _fake_route_request(*args: object, **kwargs: object) -> Awaitable[dict[str, object]]:
+        return _llm_call()
+
+    monkeypatch.setattr(proxy_server, "route_request", _fake_route_request)
+    payload: Final = {"model": "elevenlabs/eleven_turbo_v2", "input": "Hi", "voice": "alloy", "with_timestamps": True}
+
+    with auth_as():
+        response: Final = client.post("/v1/audio/speech", json=payload)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.json() == timestamped
+
+
 @pytest.mark.parametrize(
     ("response_cost", "expected_header"), [(0.0, "0.0"), (0.25, "0.25"), (None, None), (math.nan, None)]
 )

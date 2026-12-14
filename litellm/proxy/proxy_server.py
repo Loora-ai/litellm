@@ -13045,7 +13045,7 @@ async def audio_speech(
 
         # ElevenLabs with_timestamps returns JSON (audio_base64 + alignment).
         if isinstance(response, dict):
-            return ORJSONResponse(
+            return MeteorJSONResponse(
                 content=response,
                 headers=custom_headers,
             )

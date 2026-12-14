@@ -141,6 +141,14 @@ What is still ours: `transcription()` in `litellm/main.py` puts `custom_llm_prov
 5. If text_to_speech_handler calls set_provider_response_headers_in_hidden_params,
    skip that call when the response is a dict.
 6. Re-check SpeechAce private helper signatures.
+   Check names our edits use still exist upstream. `proxy_server.py` does
+   `from litellm.proxy._types import *`, which disables ruff's undefined-name
+   check (F821), so a removed import is invisible to the repo's lint config:
+     git diff --name-only -z v1.XX.Y -- 'litellm/*.py' | xargs -0 \
+       uv run --frozen --no-sync ruff check --isolated --select F821,F405
+   Any hit on a line we added is a bug. `1-108-31` shipped `ORJSONResponse`
+   (removed upstream in favour of `MeteorJSONResponse`) and 500'd every
+   ElevenLabs with_timestamps speech call.
 7. Run:
    - tests/test_litellm/proxy/pass_through_endpoints/test_speechace_connector.py
    - tests/test_litellm/llms/elevenlabs/test_elevenlabs_text_to_speech_transformation.py
