@@ -10718,6 +10718,14 @@
         "mode": "audio_speech",
         "source": "https://azure.microsoft.com/en-us/pricing/calculator/"
     },
+    "azure/speech/MAI-Transcribe-2.5": {
+        "litellm_provider": "azure",
+        "mode": "audio_transcription",
+        "source": "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe",
+        "supported_endpoints": [
+            "/v1/audio/transcriptions"
+        ]
+    },
     "azure/speech/azure-stt": {
         "audio_transcription_config": "azure_speech",
         "input_cost_per_second": 0.0002777778,

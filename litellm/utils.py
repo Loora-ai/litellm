@@ -3538,7 +3538,10 @@ def get_optional_params_transcription(
             provider=LlmProviders(custom_llm_provider),
         )
 
-    if custom_llm_provider == "openai" or custom_llm_provider == "azure":
+    if custom_llm_provider == "openai" or (
+        custom_llm_provider == "azure"
+        and (provider_config is None or not provider_config.has_native_transcription_endpoint)
+    ):
         optional_params = non_default_params
     elif custom_llm_provider == "groq":
         supported_params = litellm.GroqSTTConfig().get_supported_openai_params_stt()
@@ -8943,6 +8946,13 @@ class ProviderConfigManager:
         model: str,
         provider: LlmProviders,
     ) -> BaseAudioTranscriptionConfig | None:
+        if provider == LlmProviders.AZURE and model == "speech/MAI-Transcribe-2.5":
+            from litellm.llms.azure.audio_transcription.fast_transcription import (
+                AzureSpeechFastTranscriptionConfig,
+            )
+
+            return AzureSpeechFastTranscriptionConfig()
+
         model_cost_entry: Final = _get_model_cost_entry_for_provider_config(
             model=model,
             provider=provider,
