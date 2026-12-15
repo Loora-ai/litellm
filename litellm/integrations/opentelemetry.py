@@ -2405,6 +2405,9 @@ class OpenTelemetry(OTELGenAISemconvMixin, CustomLogger):
             standard_logging_payload: Final[StandardLoggingPayload | None] = kwargs.get("standard_logging_object")
             if standard_logging_payload is None:
                 raise ValueError("standard_logging_object not found in kwargs")
+            # Binary responses (e.g. audio speech) carry no id, model, usage or choices.
+            if response_obj is not None and not callable(getattr(response_obj, "get", None)):
+                response_obj = None
 
             # https://github.com/open-telemetry/semantic-conventions/blob/main/model/registry/gen-ai.yaml
             # Following Conventions here: https://github.com/open-telemetry/semantic-conventions/blob/main/docs/gen-ai/llm-spans.md

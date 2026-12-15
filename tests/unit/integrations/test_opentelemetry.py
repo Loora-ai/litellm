@@ -391,6 +391,40 @@ def test_v1_malformed_routing_metadata_preserves_inference_attributes(decision: 
     assert not any(key.startswith("litellm.routing.") for key in finished.attributes)
 
 
+def test_v1_binary_speech_response_keeps_span_attributes() -> None:
+    import httpx
+
+    from litellm.types.llms.openai import HttpxBinaryResponseContent
+
+    exporter: Final = InMemorySpanExporter()
+    provider: Final = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    otel: Final = OpenTelemetry(tracer_provider=provider)
+    speech: Final = HttpxBinaryResponseContent(httpx.Response(200, content=b"\x00audio"))
+    with (
+        patch.object(otel, "handle_callback_failure") as callback_failure,
+        provider.get_tracer(__name__).start_as_current_span("inference") as span,
+    ):
+        otel.set_attributes(
+            span,
+            {
+                "model": "eleven_flash_v2_5",
+                "litellm_params": {"custom_llm_provider": "elevenlabs"},
+                "standard_logging_object": {
+                    "id": "speech-call",
+                    "call_type": "aspeech",
+                    "metadata": {},
+                },
+            },
+            speech,
+        )
+    (finished,) = exporter.get_finished_spans()
+    callback_failure.assert_not_called()
+    assert finished.attributes["gen_ai.request.model"] == "eleven_flash_v2_5"
+    assert finished.attributes["gen_ai.response.id"] == "speech-call"
+    assert "gen_ai.usage.total_tokens" not in finished.attributes
+
+
 class TestOpenTelemetryCostBreakdown(unittest.TestCase):
     def test_cost_breakdown_emitted_to_otel_span(self):
         """
