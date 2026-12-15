@@ -249,6 +249,50 @@ async def test_speechace_score_propagates_upstream_errors(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("transport_error", "expected_status", "expected_detail"),
+    [
+        (httpx.ReadTimeout("Timeout on reading data from socket"), 504, "SpeechAce timed out"),
+        (httpx.ConnectTimeout("connect timed out"), 504, "SpeechAce timed out"),
+        (httpx.ConnectError("connection refused"), 502, "SpeechAce is unreachable"),
+    ],
+)
+async def test_speechace_score_maps_transport_errors_to_gateway_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    transport_error: httpx.TransportError,
+    expected_status: int,
+    expected_detail: str,
+) -> None:
+    _set_speechace_environment(monkeypatch)
+    request = MagicMock(spec=Request)
+    request.method = "POST"
+    request.url = httpx.URL("https://proxy.example/v1/speechace/score")
+    request.query_params = {}
+    request.headers = Headers({"content-type": "multipart/form-data; boundary=speechace-boundary"})
+
+    with (
+        patch(
+            "litellm.proxy.pass_through_endpoints.speechace_connector._send_speechace_request",
+            new=AsyncMock(side_effect=transport_error),
+        ),
+        patch(
+            "litellm.proxy.pass_through_endpoints.speechace_connector._log_speechace_failure",
+            new=AsyncMock(),
+        ) as mock_failure_handler,
+    ):
+        with pytest.raises(HTTPException) as exception:
+            await speechace_score(
+                request=request,
+                user_api_key_dict=UserAPIKeyAuth(),
+            )
+
+    assert exception.value.status_code == expected_status
+    assert expected_detail in exception.value.detail
+    mock_failure_handler.assert_awaited_once()
+    assert mock_failure_handler.await_args.kwargs["exception"] is transport_error
+
+
+@pytest.mark.asyncio
 async def test_speechace_user_api_key_auth_skips_body_read() -> None:
     request = MagicMock(spec=Request)
     request.state = MagicMock()

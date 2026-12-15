@@ -48,6 +48,7 @@ from litellm.types.passthrough_endpoints.pass_through_endpoints import (
 
 router = APIRouter()
 _cached_speechace_environment: dict[str, str] | None = None
+SPEECHACE_TIMEOUT_SECONDS = 10
 
 
 def _get_required_speechace_environment() -> dict[str, str]:
@@ -183,7 +184,7 @@ async def _send_speechace_request(
 ) -> httpx.Response:
     async_client = get_async_httpx_client(
         llm_provider=httpxSpecialProvider.PassThroughEndpoint,
-        params={"timeout": 10},
+        params={"timeout": SPEECHACE_TIMEOUT_SECONDS},
     ).client
     return await async_client.request(
         method="POST",
@@ -191,6 +192,27 @@ async def _send_speechace_request(
         headers=headers,
         content=_stream_request_body(request),
     )
+
+
+def _speechace_http_exception(exception: Exception) -> HTTPException | None:
+    # Unmapped httpx transport errors reach the proxy's catch-all handler, which
+    # reports them as "Database unavailable" (Prisma's engine is also httpx).
+    if isinstance(exception, httpx.HTTPStatusError):
+        return HTTPException(
+            status_code=exception.response.status_code,
+            detail=exception.response.text,
+        )
+    if isinstance(exception, httpx.TimeoutException):
+        return HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"SpeechAce timed out after {SPEECHACE_TIMEOUT_SECONDS}s ({type(exception).__name__})",
+        )
+    if isinstance(exception, httpx.TransportError):
+        return HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"SpeechAce is unreachable ({type(exception).__name__})",
+        )
+    return None
 
 
 async def _build_speechace_logging_context(
@@ -380,20 +402,6 @@ async def speechace_score(
             headers=headers,
         )
         response.raise_for_status()
-    except httpx.HTTPStatusError as exception:
-        await _log_speechace_failure(
-            request=request,
-            user_api_key_dict=user_api_key_dict,
-            exception=exception,
-            url=url,
-            headers=headers,
-            litellm_call_id=litellm_call_id,
-            start_time=start_time,
-        )
-        raise HTTPException(
-            status_code=exception.response.status_code,
-            detail=exception.response.text,
-        ) from exception
     except Exception as exception:
         await _log_speechace_failure(
             request=request,
@@ -404,7 +412,10 @@ async def speechace_score(
             litellm_call_id=litellm_call_id,
             start_time=start_time,
         )
-        raise
+        http_exception = _speechace_http_exception(exception)
+        if http_exception is None:
+            raise
+        raise http_exception from exception
 
     content = await response.aread()
     end_time = datetime.now()

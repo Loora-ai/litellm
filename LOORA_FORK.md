@@ -37,6 +37,8 @@ Env:
 - `SPEECHACE_API_KEY`
 - `SPEECHACE_USER_ID`
 
+Upstream errors are mapped in `_speechace_http_exception`: SpeechAce's own 4xx/5xx pass through, `httpx.TimeoutException` → 504, other `httpx.TransportError` → 502 (timeout is `SPEECHACE_TIMEOUT_SECONDS = 10`). Do not let a raw httpx error escape: the proxy's catch-all handler treats httpx transport errors as Prisma outages and returns 503 "Database unavailable" (seen in prod on `1-108-31`, ~40–65 SpeechAce read timeouts/day out of ~600k calls). Test: `test_speechace_score_maps_transport_errors_to_gateway_errors`.
+
 Auth must **not** read the multipart body (audio is streamed upstream). Logging/metrics run after the response. `custom_llm_provider="speechace"` is set on `litellm_params` for Prometheus. `x-litellm-metadata` is merged in the connector (not via generic pass-through).
 
 **Upgrade risk:** this file calls proxy auth internals (`user_api_key_auth_builder`, `run_centralized_common_checks`, `_ensure_parent_otel_span_on_request_state`) and `HttpPassThroughEndpointHelpers.init_kwargs_for_pass_through_endpoint` / `get_merged_query_parameters` / `get_response_headers`. Re-check signatures before copying the file. `v1.108.x` made the first three public and kept the old `_`-prefixed names only as aliases; `1-108-8` switched to the public names (connector and the test's `patch` targets).
