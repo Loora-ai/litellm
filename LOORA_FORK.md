@@ -115,6 +115,24 @@ The bug was: `OpenAIAudioTranscription` hardcoded `custom_llm_provider="openai"`
 
 What is still ours: `transcription()` in `litellm/main.py` puts `custom_llm_provider` into `litellm_params` for the Prometheus `api_provider` label (same as `speech()`).
 
+### 6. OpenTelemetry on binary speech responses
+
+Added on `1-108-31` (`13c6ce08de5`). Without it, every `/v1/audio/speech` call that returns audio logs `OpenTelemetry logging error in set_attributes 'HttpxBinaryResponseContent' object has no attribute 'get'`. When that happens, the span loses `gen_ai.request.model`, `gen_ai.response.id`, the operation name and the request ID, and the proxy counts a callback failure. This was ~450/h per proxy in prod.
+
+- `litellm/integrations/opentelemetry.py` — in `set_attributes`, right after the `standard_logging_payload is None` check, set `response_obj = None` when it has no callable `.get` (binary audio has no id, model, usage or choices). Request-side attributes still come from `standard_logging_payload`.
+- Test: `test_v1_binary_speech_response_keeps_span_attributes` in `tests/unit/integrations/test_opentelemetry.py`
+
+Upstream fixed this inside the big typing refactor ([BerriAI/litellm#49986](https://github.com/BerriAI/litellm/pull/49986), `_response_field` helpers), which is not on `lts/1.108.x`. On a tag that has it, drop our three lines and keep the test if it still passes.
+
+### 7. Prometheus cooldown metric with custom metadata labels
+
+Added on `1-108-31`. `PrometheusMetricLabels.get_labels` appends `custom_prometheus_metadata_labels` (we set three, see Deploy config) to every metric, so `litellm_deployment_cooled_down` has 8 label names. `increment_deployment_cooled_down` passed its 5 values positionally, so every router cooldown logged `ValueError: Incorrect label count` from `router_cooldown_event_callback` and the counter never moved. `v1.104.2` has the same bug.
+
+- `litellm/integrations/prometheus.py` — `increment_deployment_cooled_down` builds labels with `prometheus_label_factory(...)` and calls `.labels(**_labels)` (unset custom labels become `"None"`, like every other metric)
+- Tests: `test_increment_deployment_cooled_down_with_custom_metadata_labels` (real counter, our three labels) and the kwargs assertion in `test_increment_deployment_cooled_down`, both in `tests/unit/enterprise/enterprise_callbacks/test_prometheus_logging_callbacks.py`
+
+Upstream `main` has the identical change. On a tag that has it, take upstream's version and keep the test.
+
 ## What we do **not** keep
 
 - Generic pass-through YAML extras (`os.environ/` on `target` / `default_query_params`, YAML `custom_llm_provider`, multipart query-merge fix). SpeechAce does not use them.
@@ -133,8 +151,10 @@ What is still ours: `transcription()` in `litellm/main.py` puts `custom_llm_prov
    - tests/test_litellm/proxy/pass_through_endpoints/test_speechace_connector.py
    - tests/test_litellm/llms/elevenlabs/test_elevenlabs_text_to_speech_transformation.py
    - tests/test_litellm/integrations/test_prometheus_tts_api_provider.py
-4. Re-apply the edits in sections 1–3, the main.py line in section 5, and the one-line report-only
-   flag from section 4, against the new code. Diff
+4. Re-apply the edits in sections 1–3, the main.py line in section 5, the one-line report-only
+   flag from section 4, the OTEL guard in section 6 (skip if upstream has
+   `_response_field`), and the cooldown metric fix in section 7 (skip if
+   upstream already uses prometheus_label_factory there), against the new code. Diff
    PrometheusMetricLabels vs the new tag first. Only add labels we still
    need. Never duplicate api_base / api_provider. Never remove a label
    upstream added.
@@ -159,11 +179,15 @@ What is still ours: `transcription()` in `litellm/main.py` puts `custom_llm_prov
    - tests/unit/litellm_core_utils/test_litellm_logging.py::test_update_environment_variables_syncs_custom_llm_provider_into_litellm_params
    - tests/unit/litellm_core_utils/llm_cost_calc/test_guardrail_cost.py
    - tests/unit/llms/openai/transcriptions/test_openai_transcriptions_handler.py
+   - tests/unit/integrations/test_opentelemetry.py::test_v1_binary_speech_response_keeps_span_attributes
+   - tests/unit/enterprise/enterprise_callbacks/test_prometheus_logging_callbacks.py -k increment_deployment_cooled_down
+     (7 other tests in that file already fail on 1-108-31 before this fix; compare against the branch, not zero)
    Then the upstream suites around our edits:
    - tests/unit/integrations/ -k prometheus
    - tests/unit/llms/elevenlabs, tests/unit/proxy/proxy_server/test_routes_audio.py,
      tests/unit/proxy/test_audio_speech_prometheus_hooks.py
    - tests/unit/litellm_core_utils/test_litellm_logging.py
+   - tests/unit/integrations/test_opentelemetry.py, tests/unit/integrations/otel
 ```
 
 Env: `uv sync --frozen --group proxy-dev --extra proxy`. Without `prisma generate`, `test_prometheus_user_team_metrics.py::...test_initialize_counts_total_and_active_users` fails locally on `cannot import name 'Json' from 'prisma'`; that is environmental.

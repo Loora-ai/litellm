@@ -1222,9 +1222,48 @@ def test_increment_deployment_cooled_down(prometheus_logger):
     )
 
     prometheus_logger.litellm_deployment_cooled_down.labels.assert_called_once_with(
-        "gpt-5-mini", "model-123", "https://api.openai.com", "openai", "429"
+        litellm_model_name="gpt-5-mini",
+        model_id="model-123",
+        api_base="https://api.openai.com",
+        api_provider="openai",
+        exception_status="429",
     )
     mock_chain.inc.assert_called_once()
+
+
+def test_increment_deployment_cooled_down_with_custom_metadata_labels(monkeypatch):
+    monkeypatch.setattr(
+        "litellm.custom_prometheus_metadata_labels",
+        ["metadata.service", "metadata.module", "metadata.prompt"],
+    )
+    for collector in list(REGISTRY._collector_to_names.keys()):
+        REGISTRY.unregister(collector)
+    logger = PrometheusLogger()
+
+    logger.increment_deployment_cooled_down(
+        litellm_model_name="gpt-5-mini",
+        model_id="model-123",
+        api_base="https://api.openai.com",
+        api_provider="openai",
+        exception_status="408",
+    )
+
+    assert (
+        REGISTRY.get_sample_value(
+            "litellm_deployment_cooled_down_total",
+            {
+                "litellm_model_name": "gpt-5-mini",
+                "model_id": "model-123",
+                "api_base": "https://api.openai.com",
+                "api_provider": "openai",
+                "exception_status": "408",
+                "metadata_service": "None",
+                "metadata_module": "None",
+                "metadata_prompt": "None",
+            },
+        )
+        == 1.0
+    )
 
 
 @pytest.mark.parametrize("enable_end_user_cost_tracking_prometheus_only", [True, False])
